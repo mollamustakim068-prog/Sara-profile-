@@ -124,6 +124,7 @@ private data class NavTab(
 
 class MainActivity : ComponentActivity() {
     private var launchedInCompanionAlias by mutableStateOf(false)
+    private var incomingAuthEmailLink by mutableStateOf<String?>(null)
 
     private fun isCompanionLauncherIntent(intent: Intent?): Boolean {
         val className = intent?.component?.className.orEmpty()
@@ -131,9 +132,15 @@ class MainActivity : ComponentActivity() {
             intent?.getBooleanExtra("COMPANION_MODE", false) == true
     }
 
+    private fun extractEmailLink(intent: Intent?): String? {
+        val raw = intent?.dataString?.trim().orEmpty()
+        return raw.takeIf { CredentialAuthHelper.isEmailSignInLink(it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         launchedInCompanionAlias = isCompanionLauncherIntent(intent)
+        incomingAuthEmailLink = extractEmailLink(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(ObsidianVoid.toArgb()),
             navigationBarStyle = SystemBarStyle.dark(ObsidianSurface.toArgb())
@@ -142,6 +149,8 @@ class MainActivity : ComponentActivity() {
             SaraAiTheme {
                 AppContent(
                     launchedInCompanionMode = launchedInCompanionAlias,
+                    incomingEmailLink = incomingAuthEmailLink,
+                    onConsumeIncomingEmailLink = { incomingAuthEmailLink = null },
                     onExitCompanionAlias = { launchedInCompanionAlias = false },
                     onApplyWindowFlags = { keepScreenOn, alwaysActive ->
                         if (keepScreenOn) {
@@ -163,12 +172,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         launchedInCompanionAlias = isCompanionLauncherIntent(intent)
+        extractEmailLink(intent)?.let { incomingAuthEmailLink = it }
     }
 }
 
 @Composable
 private fun AppContent(
     launchedInCompanionMode: Boolean,
+    incomingEmailLink: String?,
+    onConsumeIncomingEmailLink: () -> Unit,
     onExitCompanionAlias: () -> Unit,
     onApplyWindowFlags: (keepScreenOn: Boolean, alwaysActive: Boolean) -> Unit
 ) {
@@ -183,7 +195,9 @@ private fun AppContent(
     if (currentUser == null) {
         AuthScreen(
             onAuthSuccess = {},
-            isCompanionLauncherMode = launchedInCompanionMode
+            isCompanionLauncherMode = launchedInCompanionMode,
+            incomingEmailLink = incomingEmailLink,
+            onConsumeIncomingEmailLink = onConsumeIncomingEmailLink
         )
     } else {
         key(currentUser.uid) {

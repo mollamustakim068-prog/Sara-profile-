@@ -50,6 +50,31 @@
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="gen-lang-client-0073858050.firebaseapp.com"
+                    android:pathPrefix="/" />
+                <data
+                    android:scheme="https"
+                    android:host="gen-lang-client-0073858050.web.app"
+                    android:pathPrefix="/" />
+                <data
+                    android:scheme="https"
+                    android:host="ais-pre-jagrpc4a54b4myamgu5ave-993332379356.asia-northeast1.run.app"
+                    android:pathPrefix="/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="saraai"
+                    android:host="auth" />
+            </intent-filter>
         </activity>
 
         <activity-alias

@@ -116,6 +116,7 @@ class AssistantStateStore(private val context: Context) {
         val COMPANION_APP_MODE = booleanPreferencesKey("companion_app_mode")
         val AI_CHAT_RESTRICTED = booleanPreferencesKey("ai_chat_restricted")
         val DOWNLOAD_URL = stringPreferencesKey("sara_download_url")
+        val PENDING_EMAIL_LINK = stringPreferencesKey("pending_email_link_address")
     }
 
     val stateFlow: Flow<AssistantIdentityState> = context.saraPrefs.data.map { prefs ->
@@ -298,6 +299,17 @@ class AssistantStateStore(private val context: Context) {
         if (!com.example.companion.AppDownloadHelper.isValidHttpsUrl(cleaned)) return false
         context.saraPrefs.edit { it[Keys.DOWNLOAD_URL] = cleaned }
         return true
+    }
+
+    suspend fun setPendingEmailForLinkSignIn(email: String) {
+        context.saraPrefs.edit { it[Keys.PENDING_EMAIL_LINK] = email.trim() }
+    }
+
+    suspend fun getPendingEmailForLinkSignIn(): String =
+        context.saraPrefs.data.first()[Keys.PENDING_EMAIL_LINK].orEmpty()
+
+    suspend fun clearPendingEmailForLinkSignIn() {
+        context.saraPrefs.edit { it.remove(Keys.PENDING_EMAIL_LINK) }
     }
 
     suspend fun clearAllForAccountDeletion() {

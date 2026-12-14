@@ -244,4 +244,34 @@ class ExampleRobolectricTest {
             store.getCurrentSnapshot().downloadUrl
         )
     }
+
+    @Test
+    fun pending_email_link_persistence_and_link_validation_work() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = AssistantStateStore(context)
+
+        assertEquals("", store.getPendingEmailForLinkSignIn())
+        store.setPendingEmailForLinkSignIn("  mollamustakim068@gmail.com ")
+        assertEquals("mollamustakim068@gmail.com", store.getPendingEmailForLinkSignIn())
+        store.clearPendingEmailForLinkSignIn()
+        assertEquals("", store.getPendingEmailForLinkSignIn())
+
+        assertTrue(
+            CredentialAuthHelper.isEmailSignInLink(
+                "https://gen-lang-client-0073858050.firebaseapp.com/__/auth/action?mode=signIn&oobCode=abc123"
+            )
+        )
+        assertTrue(
+            CredentialAuthHelper.isEmailSignInLink(
+                "https://gen-lang-client-0073858050.web.app/sara-continue?mode=emailSignIn&oobCode=xyz789"
+            )
+        )
+        assertFalse(CredentialAuthHelper.isEmailSignInLink(""))
+        assertFalse(CredentialAuthHelper.isEmailSignInLink("https://example.com/no-oob-code"))
+        assertFalse(
+            CredentialAuthHelper.isEmailSignInLink(
+                "https://gen-lang-client-0073858050.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc123"
+            )
+        )
+    }
 }

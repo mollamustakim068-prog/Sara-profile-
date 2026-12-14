@@ -3,6 +3,8 @@ package com.example.firebase
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -10,12 +12,15 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.data.AssistantStateStore
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.auth.ActionCodeSettings
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -47,12 +52,122 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 object CredentialAuthHelper {
 
     const val COMPANION_ALLOWED_EMAIL = "mollamustakim068@gmail.com"
+    private const val EMAIL_LINK_CONTINUE_URL =
+        "https://gen-lang-client-0073858050.firebaseapp.com/sara-continue"
 
     fun isAuthorizedForCompanionEmail(email: String?): Boolean =
         email?.trim()?.lowercase(Locale.US) == COMPANION_ALLOWED_EMAIL
 
     fun isAuthorizedForCompanionApp(user: FirebaseUser?): Boolean =
         user != null && isAuthorizedForCompanionEmail(user.email)
+
+    fun isEmailSignInLink(rawLink: String?): Boolean {
+        val link = rawLink?.trim().orEmpty()
+        if (link.isEmpty()) return false
+        val sdkMatch = runCatching { Firebase.auth.isSignInWithEmailLink(link) }.getOrDefault(false)
+        if (sdkMatch) return true
+        val parsed = runCatching { Uri.parse(link) }.getOrNull() ?: return false
+        val hasOobCode = !parsed.getQueryParameter("oobCode").isNullOrBlank()
+        val mode = parsed.getQueryParameter("mode")
+        return hasOobCode && (mode == "signIn" || mode == "emailSignIn")
+    }
+
+    suspend fun sendSignInLinkToGmail(
+        context: Context,
+        email: String,
+        stateStore: AssistantStateStore,
+        restrictToCompanionEmail: Boolean = false
+    ): Result<Unit> {
+        val cleanEmail = email.trim()
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            return Result.failure(IllegalArgumentException("Please enter a valid Gmail address."))
+        }
+        if (restrictToCompanionEmail && !isAuthorizedForCompanionEmail(cleanEmail)) {
+            return Result.failure(
+                SecurityException("Access restricted: Only $COMPANION_ALLOWED_EMAIL can log into Sara Profile.")
+            )
+        }
+        return try {
+            val actionCodeSettings = ActionCodeSettings.newBuilder()
+                .setUrl(EMAIL_LINK_CONTINUE_URL)
+                .setHandleCodeInApp(true)
+                .setAndroidPackageName(
+                    context.packageName,
+                    true,
+                    null
+                )
+                .build()
+            stateStore.setPendingEmailForLinkSignIn(cleanEmail)
+            Firebase.auth.sendSignInLinkToEmail(cleanEmail, actionCodeSettings).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            val code = e.errorCode
+            val friendly = if (
+                code.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
+                code.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
+                e.message?.contains("disabled", ignoreCase = true) == true
+            ) {
+                "Email link sign-in is not yet enabled in Firebase Console (Authentication -> Sign-in method -> Email/Password -> Email link). You can also use Log in with Google Account below."
+            } else {
+                e.localizedMessage ?: "Failed to send sign-in email."
+            }
+            Result.failure(IllegalStateException(friendly, e))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun completeEmailLinkSignIn(
+        email: String,
+        emailLink: String,
+        credentialManager: CredentialManager,
+        stateStore: AssistantStateStore,
+        restrictToCompanionEmail: Boolean = false
+    ): Result<Unit> {
+        val cleanEmail = email.trim()
+        val cleanLink = emailLink.trim()
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+            return Result.failure(IllegalArgumentException("Enter the Gmail address used to request the link."))
+        }
+        if (!isEmailSignInLink(cleanLink)) {
+            return Result.failure(IllegalArgumentException("Invalid or expired sign-in email link."))
+        }
+        if (restrictToCompanionEmail && !isAuthorizedForCompanionEmail(cleanEmail)) {
+            return Result.failure(
+                SecurityException("Access restricted: Only $COMPANION_ALLOWED_EMAIL can log into Sara Profile.")
+            )
+        }
+        return try {
+            val result = Firebase.auth.signInWithEmailLink(cleanEmail, cleanLink).await()
+            if (restrictToCompanionEmail && !isAuthorizedForCompanionApp(result.user)) {
+                clearCredentialsAndSignOut(credentialManager)
+                return Result.failure(
+                    SecurityException("Access denied: Sara Profile only allows $COMPANION_ALLOWED_EMAIL.")
+                )
+            }
+            stateStore.clearPendingEmailForLinkSignIn()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun openGmailApp(context: Context): Boolean {
+        val launchGmail = context.packageManager.getLaunchIntentForPackage("com.google.android.gm")
+        val targetIntent = launchGmail ?: Intent.makeMainSelectorActivity(
+            Intent.ACTION_MAIN,
+            Intent.CATEGORY_APP_EMAIL
+        )
+        targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(targetIntent)
+            true
+        }.getOrDefault(false)
+    }
 
     fun attemptAutoSignIn(
         context: Context,

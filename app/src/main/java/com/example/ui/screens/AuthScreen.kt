@@ -23,24 +23,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,13 +64,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.companion.AppDownloadHelper
+import com.example.data.AssistantStateStore
 import com.example.firebase.CredentialAuthHelper
+import kotlinx.coroutines.launch
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.EmeraldVault
 import com.example.ui.theme.ObsidianBorder
@@ -82,21 +84,30 @@ import com.example.ui.theme.TextSecondary
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
     isCompanionLauncherMode: Boolean = false,
+    incomingEmailLink: String? = null,
+    onConsumeIncomingEmailLink: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val stateStore = remember(context) { AssistantStateStore(context.applicationContext) }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var gmailInput by remember {
         mutableStateOf(if (isCompanionLauncherMode) CredentialAuthHelper.COMPANION_ALLOWED_EMAIL else "")
     }
-    var passwordInput by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
+    var linkSentToEmail by remember { mutableStateOf<String?>(null) }
+    var showPasteLink by remember { mutableStateOf(false) }
+    var pastedLinkInput by remember { mutableStateOf("") }
+    var pendingDeepLinkToVerify by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isCompanionLauncherMode) {
+        val savedPendingEmail = stateStore.getPendingEmailForLinkSignIn()
+        if (savedPendingEmail.isNotBlank() && gmailInput.isBlank()) {
+            gmailInput = savedPendingEmail
+        }
         CredentialAuthHelper.attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -105,6 +116,37 @@ fun AuthScreen(
             scope = scope,
             restrictToCompanionEmail = isCompanionLauncherMode
         )
+    }
+
+    LaunchedEffect(incomingEmailLink) {
+        val link = incomingEmailLink?.trim().orEmpty()
+        if (link.isNotEmpty() && CredentialAuthHelper.isEmailSignInLink(link)) {
+            onConsumeIncomingEmailLink()
+            val savedEmail = stateStore.getPendingEmailForLinkSignIn()
+                .ifBlank { gmailInput.trim() }
+            if (savedEmail.isNotBlank()) {
+                gmailInput = savedEmail
+                isLoading = true
+                errorMessage = null
+                val res = CredentialAuthHelper.completeEmailLinkSignIn(
+                    email = savedEmail,
+                    emailLink = link,
+                    credentialManager = credentialManager,
+                    stateStore = stateStore,
+                    restrictToCompanionEmail = isCompanionLauncherMode
+                )
+                isLoading = false
+                if (res.isSuccess) {
+                    onAuthSuccess()
+                } else {
+                    errorMessage = res.exceptionOrNull()?.localizedMessage
+                        ?: "Could not verify email sign-in link."
+                }
+            } else {
+                pendingDeepLinkToVerify = link
+                errorMessage = "Enter your Gmail address above and tap 'Verify Sign-In Link' to complete login."
+            }
+        }
     }
 
     fun launchGooglePicker() {
@@ -179,7 +221,7 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    // 1. Primary Gmail Address + Password Form (Top Section)
+                    // 1. Primary Gmail Email Link Login ("Continue to Sara AI" -> Deep Link into App)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Filled.Email,
@@ -189,13 +231,13 @@ fun AuthScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Gmail Account Login",
+                            text = "Gmail Login (Email Link)",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Enter your Gmail address and password below to sign in.",
+                        text = "Enter your Gmail address. A 'Continue to Sara AI' message will be sent to your inbox — tap it to return straight to this app and log in.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -213,46 +255,65 @@ fun AuthScreen(
                             .fillMaxWidth()
                             .testTag("gmail_input")
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
 
-                    OutlinedTextField(
-                        value = passwordInput,
-                        onValueChange = { passwordInput = it; errorMessage = null },
-                        label = { Text("Gmail Password") },
-                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (passwordVisible) "Hide password" else "Show password"
-                                )
-                            }
-                        },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("gmail_password_input")
-                    )
-                    Spacer(Modifier.height(14.dp))
+                    if (pendingDeepLinkToVerify != null) {
+                        Button(
+                            onClick = {
+                                val link = pendingDeepLinkToVerify ?: return@Button
+                                val mail = gmailInput.trim()
+                                scope.launch {
+                                    isLoading = true
+                                    errorMessage = null
+                                    val res = CredentialAuthHelper.completeEmailLinkSignIn(
+                                        email = mail,
+                                        emailLink = link,
+                                        credentialManager = credentialManager,
+                                        stateStore = stateStore,
+                                        restrictToCompanionEmail = isCompanionLauncherMode
+                                    )
+                                    isLoading = false
+                                    if (res.isSuccess) {
+                                        pendingDeepLinkToVerify = null
+                                        onAuthSuccess()
+                                    } else {
+                                        errorMessage = res.exceptionOrNull()?.localizedMessage
+                                            ?: "Sign-in verification failed."
+                                    }
+                                }
+                            },
+                            enabled = !isLoading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldVault,
+                                contentColor = ObsidianVoid
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("verify_pending_link_button")
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Verify Sign-In Link & Enter Sara AI")
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
 
                     Button(
                         onClick = {
                             val trimmedMail = gmailInput.trim()
-                            when {
-                                trimmedMail.isEmpty() || !trimmedMail.contains("@") -> {
-                                    errorMessage = "Please enter a valid Gmail address."
-                                }
-                                isCompanionLauncherMode && !CredentialAuthHelper.isAuthorizedForCompanionEmail(trimmedMail) -> {
-                                    errorMessage =
-                                        "Access restricted: Only ${CredentialAuthHelper.COMPANION_ALLOWED_EMAIL} can log into Sara Profile."
-                                }
-                                passwordInput.isEmpty() -> {
-                                    errorMessage = "Please enter your Gmail password below your address."
-                                }
-                                else -> {
-                                    launchGooglePicker()
+                            scope.launch {
+                                isLoading = true
+                                errorMessage = null
+                                val res = CredentialAuthHelper.sendSignInLinkToGmail(
+                                    context = context,
+                                    email = trimmedMail,
+                                    stateStore = stateStore,
+                                    restrictToCompanionEmail = isCompanionLauncherMode
+                                )
+                                isLoading = false
+                                if (res.isSuccess) {
+                                    linkSentToEmail = trimmedMail
+                                } else {
+                                    errorMessage = res.exceptionOrNull()?.localizedMessage
+                                        ?: "Unable to send 'Continue to Sara AI' email."
                                 }
                             }
                         },
@@ -273,9 +334,85 @@ fun AuthScreen(
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            Icon(Icons.Filled.Lock, contentDescription = null)
+                            Icon(Icons.Filled.MarkEmailRead, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("Sign In with Gmail")
+                            Text(
+                                if (linkSentToEmail == null) "Send 'Continue to Sara AI' Link"
+                                else "Resend 'Continue to Sara AI' Link"
+                            )
+                        }
+                    }
+
+                    if (!linkSentToEmail.isNullOrBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            color = ObsidianElevated,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, EmeraldVault.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Message sent to $linkSentToEmail. Open Gmail and tap 'Continue to Sara AI' to log straight in.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EmeraldVault
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { CredentialAuthHelper.openGmailApp(context) },
+                                        modifier = Modifier.weight(1f).testTag("open_gmail_inbox_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open Gmail")
+                                    }
+                                    TextButton(
+                                        onClick = { showPasteLink = !showPasteLink }
+                                    ) {
+                                        Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Paste Link")
+                                    }
+                                }
+                                if (showPasteLink) {
+                                    OutlinedTextField(
+                                        value = pastedLinkInput,
+                                        onValueChange = { pastedLinkInput = it; errorMessage = null },
+                                        label = { Text("Paste Gmail sign-in link") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                isLoading = true
+                                                errorMessage = null
+                                                val res = CredentialAuthHelper.completeEmailLinkSignIn(
+                                                    email = gmailInput.trim(),
+                                                    emailLink = pastedLinkInput.trim(),
+                                                    credentialManager = credentialManager,
+                                                    stateStore = stateStore,
+                                                    restrictToCompanionEmail = isCompanionLauncherMode
+                                                )
+                                                isLoading = false
+                                                if (res.isSuccess) {
+                                                    onAuthSuccess()
+                                                } else {
+                                                    errorMessage = res.exceptionOrNull()?.localizedMessage
+                                                        ?: "Invalid sign-in link."
+                                                }
+                                            }
+                                        },
+                                        enabled = !isLoading && pastedLinkInput.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Verify & Sign In")
+                                    }
+                                }
+                            }
                         }
                     }
 
