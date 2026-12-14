@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, assistant identity lock, and voice persona preference",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile"
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email address"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name"
+        },
+        "voicePersona": {
+          "type": "string",
+          "enum": ["SARA", "VENOM"],
+          "description": "Selected AI voice persona"
+        },
+        "assistantName": {
+          "type": "string",
+          "description": "Bound assistant name"
+        },
+        "nameLocked": {
+          "type": "boolean",
+          "description": "Whether 1-time name customization is sealed"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["userId", "email", "displayName", "voicePersona", "assistantName", "nameLocked", "createdAt", "updatedAt"]
+    },
+    "LicenseEntitlement": {
+      "title": "LicenseEntitlement",
+      "description": "Free 4-day (10 min/day) usage meter and promo code Pro unlock status",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this license"
+        },
+        "planTier": {
+          "type": "string",
+          "enum": ["FREE_TRIAL", "PRO_PROMO"],
+          "description": "Current license tier"
+        },
+        "promoCodeHash": {
+          "type": "string",
+          "description": "SHA-256 hash of redeemed promo code when upgraded"
+        },
+        "trialStartAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when 4-day free trial began"
+        },
+        "dailyDate": {
+          "type": "string",
+          "description": "Calendar day string YYYY-MM-DD for daily 10-minute quota"
+        },
+        "dailyUsedSeconds": {
+          "type": "integer",
+          "description": "Active seconds consumed today under free trial"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest meter sync"
+        }
+      },
+      "required": ["userId", "planTier", "promoCodeHash", "trialStartAt", "dailyDate", "dailyUsedSeconds", "createdAt", "updatedAt"]
+    },
+    "CompanionProfile": {
+      "title": "CompanionProfile",
+      "description": "Owner-isolated companion profile holding personal identity details, voice signature, AI chat restriction flag, and publish status",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this companion profile"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User full name (1..80 chars)"
+        },
+        "age": {
+          "type": "integer",
+          "description": "User age (13..120)"
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Compact Base64 JPEG profile avatar (<= 70000 chars)"
+        },
+        "voiceNote": {
+          "type": "string",
+          "description": "Recorded voice memo/description without AI chat (0..200 chars)"
+        },
+        "voiceSignatureHz": {
+          "type": "integer",
+          "description": "Measured vocal pitch signature in Hz (0..1000)"
+        },
+        "voicePersonaTag": {
+          "type": "string",
+          "enum": ["NATURAL", "SARA", "VENOM"],
+          "description": "Voice timbre classification tag"
+        },
+        "aiChatRestricted": {
+          "type": "boolean",
+          "description": "When true, the signed-in user is blocked from talking to the AI"
+        },
+        "publishedOnline": {
+          "type": "boolean",
+          "description": "When true, profile fields are published to publicProfiles; when false, unpublished details remain private"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["userId", "fullName", "age", "photoBase64", "voiceNote", "voiceSignatureHz", "voicePersonaTag", "aiChatRestricted", "publishedOnline", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Online-published user identity card (no email or private controls); strictly deleted when unpublished",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of publishing owner"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Published full name (1..80 chars)"
+        },
+        "age": {
+          "type": "integer",
+          "description": "Published age (13..120)"
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Published compact Base64 JPEG avatar"
+        },
+        "voiceNote": {
+          "type": "string",
+          "description": "Published voice memo/signature summary"
+        },
+        "voiceSignatureHz": {
+          "type": "integer",
+          "description": "Published vocal frequency signature in Hz"
+        },
+        "voicePersonaTag": {
+          "type": "string",
+          "enum": ["NATURAL", "SARA", "VENOM"],
+          "description": "Published voice timbre tag"
+        },
+        "publishedOnline": {
+          "type": "boolean",
+          "description": "Must be true on all public directory documents"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["userId", "fullName", "age", "photoBase64", "voiceNote", "voiceSignatureHz", "voicePersonaTag", "publishedOnline", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile and assistant preferences isolated by UID"
+    },
+    "/users/{userId}/entitlements/{entitlementId}": {
+      "schema": { "$ref": "#/entities/LicenseEntitlement" },
+      "description": "Per-user trial usage metering and promo unlock state"
+    },
+    "/users/{userId}/companionProfile/{profileId}": {
+      "schema": { "$ref": "#/entities/CompanionProfile" },
+      "description": "Owner-only companion app profile (private/unpublished values never readable by other users)"
+    },
+    "/publicProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public directory of users who explicitly published their profile online"
+    }
+  }
+}
