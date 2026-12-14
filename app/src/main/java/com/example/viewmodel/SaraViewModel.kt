@@ -11,6 +11,10 @@ import com.example.data.AssistantStateStore
 import com.example.data.DecryptedMemory
 import com.example.data.DecryptedMessage
 import com.example.data.DecryptedVoiceCommand
+import com.example.data.EmotionTone
+import com.example.data.EmotionalProfile
+import com.example.data.PersonalityMode
+import com.example.data.PersonalityProfile
 import com.example.data.SaraVaultDatabase
 import com.example.data.SaraVaultRepository
 import com.example.data.TrialLicenseState
@@ -70,8 +74,21 @@ class SaraViewModel(
         sendUserMessage(spokenText, spokenOrigin = true)
     }
 
-    val identityState: StateFlow<AssistantIdentityState> = stateStore.stateFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantIdentityState())
+    private val _transientAffect = MutableStateFlow<Pair<EmotionalProfile, PersonalityProfile>?>(null)
+
+    val identityState: StateFlow<AssistantIdentityState> = combine(
+        stateStore.stateFlow,
+        _transientAffect
+    ) { persisted, sessionOverride ->
+        if (!persisted.memoryRetentionEnabled && sessionOverride != null) {
+            persisted.copy(
+                emotion = sessionOverride.first,
+                personality = sessionOverride.second
+            )
+        } else {
+            persisted
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantIdentityState())
 
     private val _ephemeralMessages = MutableStateFlow<List<DecryptedMessage>>(emptyList())
     private var ephemeralNextId = -1L
@@ -304,9 +321,10 @@ class SaraViewModel(
                     appendEphemeralMessage(isUser = true, text = cleaned)
                 }
 
+                val currentAffectSnapshot = identityState.value
                 val result = nluEngine.processInput(
                     rawInput = cleaned,
-                    identity = snapshot,
+                    identity = currentAffectSnapshot,
                     onLockAssistantNameOnce = { candidate ->
                         val ok = stateStore.lockAssistantNameOnce(candidate)
                         if (ok) {
@@ -319,7 +337,11 @@ class SaraViewModel(
                 )
 
                 if (snapshot.memoryRetentionEnabled) {
+                    _transientAffect.value = null
                     stateStore.updateEmotion(result.updatedEmotion)
+                    if (result.updatedPersonality != currentAffectSnapshot.personality) {
+                        stateStore.updatePersonality(result.updatedPersonality)
+                    }
                     repository.appendMessage(
                         isUser = false,
                         text = result.replyText,
@@ -341,6 +363,7 @@ class SaraViewModel(
                         )
                     }
                 } else {
+                    _transientAffect.value = result.updatedEmotion to result.updatedPersonality
                     appendEphemeralMessage(
                         isUser = false,
                         text = result.replyText,
@@ -573,10 +596,87 @@ class SaraViewModel(
         viewModelScope.launch {
             stateStore.setMemoryRetentionEnabled(enabled)
             _ephemeralMessages.value = emptyList()
+            _transientAffect.value = null
             _statusBanner.value = if (enabled) {
                 "Memory Engine ON: All interactions & parameters will be retained in AES-256-GCM storage."
             } else {
                 "Memory Engine OFF: Zero-retention incognito mode active. No memory parameters will be saved."
+            }
+        }
+    }
+
+    fun selectPersonalityMode(mode: PersonalityMode) {
+        viewModelScope.launch {
+            val current = identityState.value.personality
+            val updated = PersonalityProfile(
+                mode = mode,
+                warmth = mode.defaultWarmth,
+                wit = mode.defaultWit,
+                directness = mode.defaultDirectness,
+                curiosity = mode.defaultCuriosity,
+                autoAdaptEnabled = current.autoAdaptEnabled
+            )
+            stateStore.updatePersonality(updated)
+            _transientAffect.value = _transientAffect.value?.let { it.first to updated }
+            _statusBanner.value = "Personality tuned to ${mode.displayName} (${mode.tagline})."
+        }
+    }
+
+    fun updatePersonalityTraits(
+        warmth: Float,
+        wit: Float,
+        directness: Float,
+        curiosity: Float
+    ) {
+        viewModelScope.launch {
+            val current = identityState.value.personality
+            val updated = current.copy(
+                warmth = warmth,
+                wit = wit,
+                directness = directness,
+                curiosity = curiosity
+            ).normalized()
+            stateStore.updatePersonality(updated)
+            _transientAffect.value = _transientAffect.value?.let { it.first to updated }
+        }
+    }
+
+    fun setPersonalityAutoAdapt(enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = identityState.value.personality.copy(autoAdaptEnabled = enabled)
+            stateStore.updatePersonality(updated)
+            _transientAffect.value = _transientAffect.value?.let { it.first to updated }
+            _statusBanner.value = if (enabled) {
+                "Auto-Adapt Personality ON: Sara adjusts traits organically from your interactions."
+            } else {
+                "Auto-Adapt Personality OFF: Traits pinned to manual calibration."
+            }
+        }
+    }
+
+    fun previewEmotionTone(tone: EmotionTone) {
+        viewModelScope.launch {
+            val snap = identityState.value
+            val (valence, arousal) = when (tone) {
+                EmotionTone.CALM -> 0.42f to 0.34f
+                EmotionTone.CURIOUS -> 0.58f to 0.66f
+                EmotionTone.FOCUSED -> 0.45f to 0.70f
+                EmotionTone.EMPATHETIC -> -0.22f to 0.38f
+                EmotionTone.JOYFUL -> 0.88f to 0.78f
+                EmotionTone.PROTECTIVE -> 0.25f to 0.82f
+            }
+            val next = snap.emotion.copy(
+                tone = tone,
+                valence = valence,
+                arousal = arousal,
+                streakCount = if (snap.emotion.tone == tone) snap.emotion.streakCount + 1 else 1,
+                lastReason = "Emotion state shifted to ${tone.label} (${tone.subtitle})",
+                recentTones = (snap.emotion.recentTones + tone).takeLast(8)
+            )
+            if (snap.memoryRetentionEnabled) {
+                stateStore.updateEmotion(next)
+            } else {
+                _transientAffect.value = next to snap.personality
             }
         }
     }

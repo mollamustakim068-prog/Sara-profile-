@@ -33,17 +33,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.EmotionTone
 import com.example.data.EmotionalProfile
-import com.example.ui.theme.SoftIndigo
 import com.example.ui.theme.accentColor
+import com.example.ui.theme.secondaryAuraColor
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Iron Man J.A.R.V.I.S.-inspired holographic Arc Reactor & Emotional Neural Core.
- * Renders concentric rotating targeting arcs, degree calibration ticks, reactive
- * audio harmonic rings, and a plasma reactor core keyed to emotional telemetry.
+ * Fluid J.A.R.V.I.S. Holographic Arc Reactor & Adaptive Emotion Core.
+ * Morphs its color spectrum, pulse rhythm, harmonic wave geometry, protective/curious
+ * perimeter rings, and orbital velocity smoothly in real time based on Sara AI's mood.
  */
 @Composable
 fun NeuralEmotionOrb(
@@ -55,25 +56,39 @@ fun NeuralEmotionOrb(
     modifier: Modifier = Modifier,
     size: Dp = 156.dp
 ) {
-    val targetAccent = emotion.tone.accentColor()
     val accentColor by animateColorAsState(
-        targetValue = targetAccent,
-        animationSpec = tween(durationMillis = 600),
+        targetValue = emotion.tone.accentColor(),
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
         label = "jarvisAccent"
     )
+    val secondaryAura by animateColorAsState(
+        targetValue = emotion.tone.secondaryAuraColor(),
+        animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+        label = "jarvisSecondaryAura"
+    )
     val levelBoost by animateFloatAsState(
-        targetValue = if (isListening) (0.28f + audioLevel * 0.72f) else if (isSpeaking) 0.58f else 0.12f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
+        targetValue = when {
+            isListening -> 0.30f + audioLevel * 0.70f
+            isSpeaking -> 0.56f
+            else -> 0.12f + emotion.arousal * 0.16f
+        },
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 300f),
         label = "jarvisLevel"
     )
+    val animatedTurbulence by animateFloatAsState(
+        targetValue = emotion.tone.waveTurbulence,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 220f),
+        label = "jarvisTurbulence"
+    )
 
+    val speedFactor = emotion.tone.orbitSpeedMultiplier * (if (isListening || isSpeaking) 1.55f else 1f)
     val transition = rememberInfiniteTransition(label = "jarvisMotion")
     val outerAngle by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isListening || isSpeaking) 5200 else 11000,
+                durationMillis = (10500 / speedFactor).toInt().coerceIn(3200, 14000),
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
@@ -85,7 +100,7 @@ fun NeuralEmotionOrb(
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isListening || isSpeaking) 3600 else 7800,
+                durationMillis = (7400 / speedFactor).toInt().coerceIn(2400, 10000),
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
@@ -97,7 +112,7 @@ fun NeuralEmotionOrb(
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isListening || isSpeaking) 1900 else 4000,
+                durationMillis = if (isListening || isSpeaking) 1800 else 3600,
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
@@ -105,13 +120,22 @@ fun NeuralEmotionOrb(
         label = "jarvisPhase"
     )
     val breathe by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
+        initialValue = 0.93f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = emotion.tone.pulsePeriodMs, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "jarvisBreathe"
+    )
+    val rippleProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = emotion.tone.pulsePeriodMs, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "jarvisRipple"
     )
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -122,7 +146,7 @@ fun NeuralEmotionOrb(
             .size(size)
             .testTag("neural_emotion_orb")
             .semantics {
-                contentDescription = "J.A.R.V.I.S. holographic core feeling ${emotion.tone.label}. Tap to toggle voice command."
+                contentDescription = "Sara AI emotional core feeling ${emotion.tone.label}. Tap to toggle voice command."
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -134,19 +158,29 @@ fun NeuralEmotionOrb(
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
             val baseRadius = this.size.minDimension * 0.34f * breathe
 
-            // 1. Ambient holographic reactor glow
+            // 1. Multi-stop fluid emotional reactor aura
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = 0.38f + levelBoost * 0.25f),
-                        SoftIndigo.copy(alpha = 0.14f),
+                        accentColor.copy(alpha = 0.42f + levelBoost * 0.22f),
+                        secondaryAura.copy(alpha = 0.18f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = baseRadius * 1.55f
+                    radius = baseRadius * 1.60f
                 ),
-                radius = baseRadius * 1.55f,
+                radius = baseRadius * 1.60f,
                 center = center
+            )
+
+            // 1b. Expanding emotional pulse halo (strongest in Empathetic, Calm, and Joyful states)
+            val rippleRadius = baseRadius * (0.72f + rippleProgress * 0.80f)
+            val rippleAlpha = ((1f - rippleProgress) * (0.35f + levelBoost * 0.25f)).coerceIn(0f, 0.55f)
+            drawCircle(
+                color = secondaryAura.copy(alpha = rippleAlpha),
+                radius = rippleRadius,
+                center = center,
+                style = Stroke(width = 1.6.dp.toPx())
             )
 
             // 2. Outer HUD 36-tick holographic calibration ring
@@ -156,55 +190,96 @@ fun NeuralEmotionOrb(
                 val deg = t * 10f + outerAngle * 0.25f
                 val rad = deg * (PI.toFloat() / 180f)
                 val major = t % 3 == 0
-                val rEnd = if (major) tickOuter * 1.03f else tickOuter
+                val rEnd = if (major) tickOuter * 1.04f else tickOuter
                 drawLine(
-                    color = accentColor.copy(alpha = if (major) 0.72f else 0.28f),
+                    color = accentColor.copy(alpha = if (major) 0.78f else 0.28f),
                     start = Offset(center.x + cos(rad) * tickInner, center.y + sin(rad) * tickInner),
                     end = Offset(center.x + cos(rad) * rEnd, center.y + sin(rad) * rEnd),
-                    strokeWidth = if (major) 1.8.dp.toPx() else 1.dp.toPx(),
+                    strokeWidth = if (major) 1.9.dp.toPx() else 1.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
 
-            // 3. Rotating Stark targeting quadrant arcs
+            // 3. Emotion-morphing perimeter geometry
             val quadRadius = baseRadius * 1.21f
             val quadTopLeft = Offset(center.x - quadRadius, center.y - quadRadius)
             val quadSize = Size(quadRadius * 2f, quadRadius * 2f)
-            for (q in 0 until 4) {
-                drawArc(
-                    color = accentColor.copy(alpha = 0.85f),
-                    startAngle = outerAngle + q * 90f,
-                    sweepAngle = 48f,
-                    useCenter = false,
-                    topLeft = quadTopLeft,
-                    size = quadSize,
-                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Butt)
-                )
+            when (emotion.tone) {
+                EmotionTone.PROTECTIVE -> {
+                    // 6 Heavy Shield Segments
+                    for (s in 0 until 6) {
+                        drawArc(
+                            color = if (s % 2 == 0) accentColor.copy(alpha = 0.92f) else secondaryAura.copy(alpha = 0.75f),
+                            startAngle = outerAngle + s * 60f,
+                            sweepAngle = 42f,
+                            useCenter = false,
+                            topLeft = quadTopLeft,
+                            size = quadSize,
+                            style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                EmotionTone.CURIOUS -> {
+                    // Tilted orbital inquiry brackets
+                    for (q in 0 until 3) {
+                        drawArc(
+                            color = if (q == 0) secondaryAura.copy(alpha = 0.9f) else accentColor.copy(alpha = 0.8f),
+                            startAngle = outerAngle * 1.15f + q * 120f,
+                            sweepAngle = 72f,
+                            useCenter = false,
+                            topLeft = quadTopLeft,
+                            size = quadSize,
+                            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
+                else -> {
+                    // 4 Balanced holographic arcs
+                    for (q in 0 until 4) {
+                        drawArc(
+                            color = accentColor.copy(alpha = 0.85f),
+                            startAngle = outerAngle + q * 90f,
+                            sweepAngle = if (emotion.tone == EmotionTone.FOCUSED) 38f else 54f,
+                            useCenter = false,
+                            topLeft = quadTopLeft,
+                            size = quadSize,
+                            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
             }
 
-            // 4. Counter-rotating segmented telemetry ring (8 Reactor Coils)
+            // 4. Counter-rotating segmented telemetry coils
             val segRadius = baseRadius * 0.96f
             val segTopLeft = Offset(center.x - segRadius, center.y - segRadius)
             val segSize = Size(segRadius * 2f, segRadius * 2f)
             for (s in 0 until 8) {
                 drawArc(
-                    color = if (s % 2 == 0) accentColor.copy(alpha = 0.7f) else SoftIndigo.copy(alpha = 0.55f),
+                    color = if (s % 2 == 0) accentColor.copy(alpha = 0.75f) else secondaryAura.copy(alpha = 0.58f),
                     startAngle = innerAngle + s * 45f,
                     sweepAngle = 24f,
                     useCenter = false,
                     topLeft = segTopLeft,
                     size = segSize,
-                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Butt)
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
 
-            // 5. Reactive harmonic acoustic waveform ring
+            // 5. Emotion-modulated harmonic acoustic waveform ring
             val wavePath = Path()
             val segments = 96
-            val amplitude = baseRadius * (0.04f + levelBoost * 0.16f)
+            val harmonicFreqA = when (emotion.tone) {
+                EmotionTone.JOYFUL -> 8f
+                EmotionTone.CURIOUS -> 5f
+                EmotionTone.EMPATHETIC -> 3f
+                EmotionTone.PROTECTIVE -> 6f
+                else -> 4f
+            }
+            val amplitude = baseRadius * (0.04f + levelBoost * 0.16f) * (0.7f + animatedTurbulence * 0.7f)
             for (i in 0..segments) {
                 val theta = (i.toFloat() / segments) * (2f * PI.toFloat())
-                val harmonic = sin(theta * 6f + phase * 2f) * 0.6f + cos(theta * 3f - phase) * 0.4f
+                val harmonic = sin(theta * harmonicFreqA + phase * 2f) * 0.62f +
+                    cos(theta * (harmonicFreqA * 0.5f) - phase) * 0.38f
                 val r = baseRadius * 0.78f + harmonic * amplitude
                 val x = center.x + cos(theta) * r
                 val y = center.y + sin(theta) * r
@@ -213,17 +288,20 @@ fun NeuralEmotionOrb(
             wavePath.close()
             drawPath(
                 path = wavePath,
-                color = accentColor.copy(alpha = 0.85f),
-                style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round)
+                brush = Brush.sweepGradient(
+                    colors = listOf(accentColor, secondaryAura, accentColor),
+                    center = center
+                ),
+                style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // 6. Luminous Arc Reactor center & inverted triangle core
+            // 6. Luminous Reactor Core & Geometric Heart
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.95f),
+                        Color.White.copy(alpha = 0.96f),
                         accentColor.copy(alpha = 0.92f),
-                        accentColor.copy(alpha = 0.22f)
+                        secondaryAura.copy(alpha = 0.24f)
                     ),
                     center = center,
                     radius = baseRadius * 0.50f
@@ -232,30 +310,41 @@ fun NeuralEmotionOrb(
                 center = center
             )
 
-            val triRadius = baseRadius * 0.34f
-            val triPath = Path()
-            for (v in 0 until 3) {
-                val a = (innerAngle * 0.5f + 90f + v * 120f) * (PI.toFloat() / 180f)
-                val vx = center.x + cos(a) * triRadius
-                val vy = center.y + sin(a) * triRadius
-                if (v == 0) triPath.moveTo(vx, vy) else triPath.lineTo(vx, vy)
+            val sides = when (emotion.tone) {
+                EmotionTone.PROTECTIVE -> 6
+                EmotionTone.FOCUSED -> 4
+                EmotionTone.JOYFUL -> 5
+                else -> 3
             }
-            triPath.close()
+            val corePolyRadius = baseRadius * 0.33f
+            val polyPath = Path()
+            for (v in 0 until sides) {
+                val a = (innerAngle * 0.5f + 90f + v * (360f / sides)) * (PI.toFloat() / 180f)
+                val vx = center.x + cos(a) * corePolyRadius
+                val vy = center.y + sin(a) * corePolyRadius
+                if (v == 0) polyPath.moveTo(vx, vy) else polyPath.lineTo(vx, vy)
+            }
+            polyPath.close()
             drawPath(
-                path = triPath,
-                color = Color.White.copy(alpha = 0.9f),
+                path = polyPath,
+                color = Color.White.copy(alpha = 0.90f),
                 style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // 7. Orbiting synaptic HUD nodes
-            for (node in 0 until 6) {
-                val angle = phase + node * (PI.toFloat() / 3f)
-                val orbitR = baseRadius * 1.10f
+            // 7. Orbiting synaptic emotion nodes
+            val nodeCount = if (emotion.tone == EmotionTone.JOYFUL || emotion.tone == EmotionTone.CURIOUS) 8 else 6
+            for (node in 0 until nodeCount) {
+                val angle = phase + node * (2f * PI.toFloat() / nodeCount)
+                val orbitR = baseRadius * (1.08f + 0.04f * sin(phase + node))
                 val nx = center.x + cos(angle) * orbitR
                 val ny = center.y + sin(angle) * orbitR
                 drawCircle(
-                    color = if (node % 2 == 0) accentColor else Color.White.copy(alpha = 0.85f),
-                    radius = (2.4f + levelBoost * 2.0f).dp.toPx(),
+                    color = when (node % 3) {
+                        0 -> accentColor
+                        1 -> secondaryAura
+                        else -> Color.White.copy(alpha = 0.85f)
+                    },
+                    radius = (2.2f + levelBoost * 2.2f).dp.toPx(),
                     center = Offset(nx, ny)
                 )
             }

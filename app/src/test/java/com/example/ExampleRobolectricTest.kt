@@ -6,6 +6,10 @@ import com.example.companion.AppDownloadHelper
 import com.example.data.AiVoicePersona
 import com.example.data.AssistantIdentityState
 import com.example.data.AssistantStateStore
+import com.example.data.EmotionTone
+import com.example.data.EmotionalProfile
+import com.example.data.PersonalityMode
+import com.example.data.PersonalityProfile
 import com.example.data.SaraVaultDatabase
 import com.example.data.SaraVaultRepository
 import com.example.data.TrialLicenseState
@@ -15,6 +19,7 @@ import com.example.firebase.CompanionProfileDoc
 import com.example.firebase.CredentialAuthHelper
 import com.example.firebase.PublicProfileDoc
 import com.example.ml.DevSecurityGenerator
+import com.example.ml.EmotionPersonalityEngine
 import com.example.ml.IntentClass
 import com.example.ml.LiteRtIntentClassifier
 import com.example.ml.OfflineAcousticRecognizer
@@ -273,5 +278,80 @@ class ExampleRobolectricTest {
                 "https://gen-lang-client-0073858050.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc123"
             )
         )
+    }
+
+    @Test
+    fun emotion_and_personality_engine_adapts_traits_tones_and_persists() = runBlocking {
+        val baseEmotion = EmotionalProfile()
+        val basePersonality = PersonalityProfile(
+            mode = PersonalityMode.JARVIS_TACTICAL,
+            autoAdaptEnabled = true
+        )
+
+        // Distress cue -> EMPATHETIC + warmth increases
+        val empResult = EmotionPersonalityEngine.evaluateInteraction(
+            input = "I am so stressed and tired today",
+            intent = IntentClass.EMOTIONAL_CHAT,
+            prevEmotion = baseEmotion,
+            prevPersonality = basePersonality,
+            persistMemory = true
+        )
+        assertEquals(EmotionTone.EMPATHETIC, empResult.emotion.tone)
+        assertTrue(empResult.personality.warmth > basePersonality.warmth)
+        assertEquals(listOf(EmotionTone.CALM, EmotionTone.EMPATHETIC), empResult.emotion.recentTones)
+
+        // Praise cue -> JOYFUL + wit increases + higher valence
+        val joyResult = EmotionPersonalityEngine.evaluateInteraction(
+            input = "Awesome, thank you so much!",
+            intent = IntentClass.EMOTIONAL_CHAT,
+            prevEmotion = empResult.emotion,
+            prevPersonality = empResult.personality,
+            persistMemory = true
+        )
+        assertEquals(EmotionTone.JOYFUL, joyResult.emotion.tone)
+        assertTrue(joyResult.emotion.valence > empResult.emotion.valence)
+        assertTrue(joyResult.personality.wit > empResult.personality.wit)
+
+        // Response tone adaptation varies cleanly by PersonalityMode & AiVoicePersona
+        val warmReply = EmotionPersonalityEngine.adaptResponseTone(
+            baseReply = "Flashlight toggled on.",
+            intent = IntentClass.DEVICE_CONTROL,
+            emotion = empResult.emotion,
+            personality = PersonalityProfile(mode = PersonalityMode.WARM_COMPANION),
+            persona = AiVoicePersona.SARA,
+            assistantName = "Sara ai"
+        )
+        assertTrue(warmReply.contains("Gently handled"))
+
+        val venomReply = EmotionPersonalityEngine.adaptResponseTone(
+            baseReply = "Shields engaged.",
+            intent = IntentClass.LOCK_SECURITY,
+            emotion = EmotionalProfile(tone = EmotionTone.PROTECTIVE),
+            personality = PersonalityProfile(mode = PersonalityMode.JARVIS_TACTICAL),
+            persona = AiVoicePersona.VENOM,
+            assistantName = "Sara ai"
+        )
+        assertTrue(venomReply.startsWith("Shields raised."))
+
+        // DataStore persistence for PersonalityProfile + EmotionalProfile streak/history
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = AssistantStateStore(context)
+        val savedPersonality = PersonalityProfile(
+            mode = PersonalityMode.PLAYFUL_SPARK,
+            warmth = 0.85f,
+            wit = 0.92f,
+            directness = 0.45f,
+            curiosity = 0.76f,
+            autoAdaptEnabled = false
+        )
+        store.updatePersonality(savedPersonality)
+        store.updateEmotion(joyResult.emotion)
+
+        val snapshot = store.getCurrentSnapshot()
+        assertEquals(PersonalityMode.PLAYFUL_SPARK, snapshot.personality.mode)
+        assertEquals(0.92f, snapshot.personality.wit, 0.01f)
+        assertFalse(snapshot.personality.autoAdaptEnabled)
+        assertEquals(EmotionTone.JOYFUL, snapshot.emotion.tone)
+        assertTrue(snapshot.emotion.recentTones.contains(EmotionTone.EMPATHETIC))
     }
 }

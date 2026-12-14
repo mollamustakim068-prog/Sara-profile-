@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -83,6 +84,7 @@ data class AssistantIdentityState(
     val aiChatRestricted: Boolean = false,
     val downloadUrl: String = com.example.companion.AppDownloadHelper.DEFAULT_SARA_DOWNLOAD_URL,
     val emotion: EmotionalProfile = EmotionalProfile(),
+    val personality: PersonalityProfile = PersonalityProfile(),
     val license: TrialLicenseState = TrialLicenseState()
 ) {
     companion object {
@@ -108,7 +110,15 @@ class AssistantStateStore(private val context: Context) {
         val EMOTION_VALENCE = floatPreferencesKey("emotion_valence")
         val EMOTION_AROUSAL = floatPreferencesKey("emotion_arousal")
         val BOND_STRENGTH = floatPreferencesKey("bond_strength")
+        val EMOTION_STREAK = intPreferencesKey("emotion_streak")
         val EMOTION_REASON = stringPreferencesKey("emotion_reason")
+        val EMOTION_HISTORY = stringPreferencesKey("emotion_history_csv")
+        val PERSONALITY_MODE = stringPreferencesKey("personality_mode")
+        val PERSONALITY_WARMTH = floatPreferencesKey("personality_warmth")
+        val PERSONALITY_WIT = floatPreferencesKey("personality_wit")
+        val PERSONALITY_DIRECTNESS = floatPreferencesKey("personality_directness")
+        val PERSONALITY_CURIOSITY = floatPreferencesKey("personality_curiosity")
+        val PERSONALITY_AUTO_ADAPT = booleanPreferencesKey("personality_auto_adapt")
         val PRO_UNLOCKED_ENC = stringPreferencesKey("pro_unlocked_enc")
         val TRIAL_START_MS = longPreferencesKey("trial_start_ms")
         val DAILY_DATE = stringPreferencesKey("daily_quota_date")
@@ -127,9 +137,15 @@ class AssistantStateStore(private val context: Context) {
             LocalVaultCrypto.decrypt(encryptedName).ifBlank { AssistantIdentityState.DEFAULT_NAME }
         }
         val locked = prefs[Keys.NAME_LOCKED] ?: false
-        val tone = runCatching {
-            EmotionTone.valueOf(prefs[Keys.EMOTION_TONE] ?: EmotionTone.CALM.name)
-        }.getOrDefault(EmotionTone.CALM)
+        val tone = EmotionTone.fromNameSafe(prefs[Keys.EMOTION_TONE])
+        val historyTones = prefs[Keys.EMOTION_HISTORY]
+            ?.split(",")
+            ?.filter { it.isNotBlank() }
+            ?.map { EmotionTone.fromNameSafe(it.trim()) }
+            ?.takeLast(8)
+            ?.ifEmpty { listOf(tone) }
+            ?: listOf(tone)
+        val pMode = PersonalityMode.fromNameSafe(prefs[Keys.PERSONALITY_MODE])
         val persona = AiVoicePersona.fromNameSafe(prefs[Keys.VOICE_PERSONA])
 
         val proUnlocked = prefs[Keys.PRO_UNLOCKED_ENC]
@@ -160,8 +176,18 @@ class AssistantStateStore(private val context: Context) {
                 valence = prefs[Keys.EMOTION_VALENCE] ?: 0.35f,
                 arousal = prefs[Keys.EMOTION_AROUSAL] ?: 0.40f,
                 bondStrength = prefs[Keys.BOND_STRENGTH] ?: 0.25f,
-                lastReason = prefs[Keys.EMOTION_REASON] ?: "Idle baseline on local neural core"
+                streakCount = (prefs[Keys.EMOTION_STREAK] ?: 1).coerceAtLeast(1),
+                lastReason = prefs[Keys.EMOTION_REASON] ?: "Idle baseline on local neural core",
+                recentTones = historyTones
             ),
+            personality = PersonalityProfile(
+                mode = pMode,
+                warmth = prefs[Keys.PERSONALITY_WARMTH] ?: pMode.defaultWarmth,
+                wit = prefs[Keys.PERSONALITY_WIT] ?: pMode.defaultWit,
+                directness = prefs[Keys.PERSONALITY_DIRECTNESS] ?: pMode.defaultDirectness,
+                curiosity = prefs[Keys.PERSONALITY_CURIOSITY] ?: pMode.defaultCuriosity,
+                autoAdaptEnabled = prefs[Keys.PERSONALITY_AUTO_ADAPT] ?: true
+            ).normalized(),
             license = TrialLicenseState(
                 isProUnlocked = proUnlocked,
                 trialStartEpochMs = trialStart,
@@ -322,7 +348,21 @@ class AssistantStateStore(private val context: Context) {
             prefs[Keys.EMOTION_VALENCE] = profile.valence.coerceIn(-1f, 1f)
             prefs[Keys.EMOTION_AROUSAL] = profile.arousal.coerceIn(0f, 1f)
             prefs[Keys.BOND_STRENGTH] = profile.bondStrength.coerceIn(0f, 1f)
+            prefs[Keys.EMOTION_STREAK] = profile.streakCount.coerceAtLeast(1)
             prefs[Keys.EMOTION_REASON] = profile.lastReason
+            prefs[Keys.EMOTION_HISTORY] = profile.recentTones.takeLast(8).joinToString(",") { it.name }
+        }
+    }
+
+    suspend fun updatePersonality(profile: PersonalityProfile) {
+        val clean = profile.normalized()
+        context.saraPrefs.edit { prefs ->
+            prefs[Keys.PERSONALITY_MODE] = clean.mode.name
+            prefs[Keys.PERSONALITY_WARMTH] = clean.warmth
+            prefs[Keys.PERSONALITY_WIT] = clean.wit
+            prefs[Keys.PERSONALITY_DIRECTNESS] = clean.directness
+            prefs[Keys.PERSONALITY_CURIOSITY] = clean.curiosity
+            prefs[Keys.PERSONALITY_AUTO_ADAPT] = clean.autoAdaptEnabled
         }
     }
 }

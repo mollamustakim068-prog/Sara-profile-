@@ -1,9 +1,9 @@
 package com.example.ml
 
-import com.example.data.AiVoicePersona
 import com.example.data.AssistantIdentityState
 import com.example.data.EmotionTone
 import com.example.data.EmotionalProfile
+import com.example.data.PersonalityProfile
 import com.example.data.SaraVaultRepository
 import com.example.data.VoiceActionType
 import com.example.device.DeviceController
@@ -17,6 +17,7 @@ data class AssistantTurnResult(
     val latencyMs: Double,
     val backendUsed: String,
     val updatedEmotion: EmotionalProfile,
+    val updatedPersonality: PersonalityProfile,
     val actionExecuted: String = ""
 )
 
@@ -45,25 +46,47 @@ class SaraNluEngine(
                 onEnableAlwaysActive
             )
             val cls = classifier.classify(input)
-            val nextEmotion = adaptEmotion(input, IntentClass.VOICE_ROUTINE, identity.emotion)
-            val styled = applyPersonaVoiceStyle("${customMatch.spokenReply} ($actionNote)", persona)
+            val adaptation = EmotionPersonalityEngine.evaluateInteraction(
+                input = input,
+                intent = IntentClass.VOICE_ROUTINE,
+                prevEmotion = identity.emotion,
+                prevPersonality = identity.personality,
+                persistMemory = identity.memoryRetentionEnabled
+            )
+            val styled = EmotionPersonalityEngine.adaptResponseTone(
+                baseReply = "${customMatch.spokenReply} ($actionNote)",
+                intent = IntentClass.VOICE_ROUTINE,
+                emotion = adaptation.emotion,
+                personality = adaptation.personality,
+                persona = persona,
+                assistantName = name
+            )
             return AssistantTurnResult(
                 replyText = styled,
                 intent = IntentClass.VOICE_ROUTINE,
                 confidence = 0.99f,
                 latencyMs = cls.latencyMs,
                 backendUsed = cls.backendUsed,
-                updatedEmotion = nextEmotion,
+                updatedEmotion = adaptation.emotion,
+                updatedPersonality = adaptation.personality,
                 actionExecuted = "Custom Command: ${customMatch.triggerPhrase}"
             )
         }
 
         val persistMemory = identity.memoryRetentionEnabled
 
-        // 2. Run on-device LiteRT neural intent classification
+        // 2. Run on-device LiteRT neural intent classification & Emotion/Personality evaluation
         val cls = classifier.classify(input)
         val refinedIntent = refineIntentWithSignals(input, cls.intent)
-        val nextEmotion = adaptEmotion(input, refinedIntent, identity.emotion, persistMemory)
+        val adaptation = EmotionPersonalityEngine.evaluateInteraction(
+            input = input,
+            intent = refinedIntent,
+            prevEmotion = identity.emotion,
+            prevPersonality = identity.personality,
+            persistMemory = persistMemory
+        )
+        val nextEmotion = adaptation.emotion
+        val nextPersonality = adaptation.personality
         val lower = input.lowercase()
 
         // 3. Retain full interaction & emotional parameters ONLY when Memory option is ON
@@ -287,8 +310,14 @@ class SaraNluEngine(
             }
 
             IntentClass.EMOTIONAL_CHAT -> {
-                reply = buildEmotionalReply(name, nextEmotion, contextualMemories.firstOrNull()?.content)
-                actionSummary = "Emotion: ${nextEmotion.tone.label}"
+                reply = EmotionPersonalityEngine.buildConversationalEmotionalReply(
+                    rawInput = input,
+                    assistantName = name,
+                    emotion = nextEmotion,
+                    personality = nextPersonality,
+                    memoryHint = contextualMemories.firstOrNull()?.content
+                )
+                actionSummary = "${nextEmotion.tone.label} (${adaptation.interactionSignal})"
             }
 
             IntentClass.VOICE_ROUTINE -> {
@@ -337,7 +366,14 @@ class SaraNluEngine(
         }
 
         return AssistantTurnResult(
-            replyText = applyPersonaVoiceStyle(reply, persona),
+            replyText = EmotionPersonalityEngine.adaptResponseTone(
+                baseReply = reply,
+                intent = refinedIntent,
+                emotion = nextEmotion,
+                personality = nextPersonality,
+                persona = persona,
+                assistantName = name
+            ),
             codeBlock = code,
             codeLanguage = lang,
             intent = refinedIntent,
@@ -345,15 +381,9 @@ class SaraNluEngine(
             latencyMs = cls.latencyMs,
             backendUsed = cls.backendUsed,
             updatedEmotion = nextEmotion,
+            updatedPersonality = nextPersonality,
             actionExecuted = actionSummary
         )
-    }
-
-    private fun applyPersonaVoiceStyle(base: String, persona: AiVoicePersona): String {
-        return when (persona) {
-            AiVoicePersona.SARA -> base
-            AiVoicePersona.VENOM -> "We hear you. $base"
-        }
     }
 
     private suspend fun executeVoiceAction(
@@ -394,60 +424,11 @@ class SaraNluEngine(
             q.contains("kotlin") || q.contains("python") || q.contains("code") || q.contains("script") -> IntentClass.CODING_DEV
             q.contains("audit") || q.contains("entropy") || q.contains("hack") || q.contains("vulnerability") -> IntentClass.ETHICAL_HACK_SEC
             q.contains("battery") || q.contains("ram") || q.contains("storage") || q.contains("telemetry") -> IntentClass.SYSTEM_TELEMETRY
-            q.contains("feel") || q.contains("sad") || q.contains("stressed") || q.contains("happy") || q.contains("tired") || q.contains("lonely") -> IntentClass.EMOTIONAL_CHAT
+            q.contains("feel") || q.contains("sad") || q.contains("stressed") || q.contains("happy") ||
+                q.contains("tired") || q.contains("lonely") || q.contains("upset") || q.contains("angry") ||
+                q.contains("frustrated") || q.contains("joke") || q.contains("thank") ||
+                q.matches(Regex("^(hi|hey|hello|yo)[!. ]*$")) -> IntentClass.EMOTIONAL_CHAT
             else -> predicted
         }
     }
-
-    private fun adaptEmotion(
-        input: String,
-        intent: IntentClass,
-        prev: EmotionalProfile,
-        persistMemory: Boolean = true
-    ): EmotionalProfile {
-        val q = input.lowercase()
-        val (tone, targetValence, targetArousal, reason) = when {
-            q.contains("sad") || q.contains("stressed") || q.contains("tired") || q.contains("lonely") || q.contains("hurt") ->
-                Quad(EmotionTone.EMPATHETIC, -0.25f, 0.32f, "Detected emotional fatigue; shifting to warm empathy")
-            q.contains("thank") || q.contains("love") || q.contains("happy") || q.contains("awesome") || q.contains("great") ->
-                Quad(EmotionTone.JOYFUL, 0.85f, 0.68f, "Positive resonance reinforced local bond")
-            intent == IntentClass.LOCK_SECURITY || intent == IntentClass.ETHICAL_HACK_SEC ->
-                Quad(EmotionTone.PROTECTIVE, 0.25f, 0.72f, "Security & device-lock guard heightened")
-            intent == IntentClass.CODING_DEV || intent == IntentClass.SYSTEM_TELEMETRY ->
-                Quad(EmotionTone.CURIOUS, 0.55f, 0.64f, "Engaged analytical coding & systems mode")
-            intent == IntentClass.DEVICE_CONTROL || intent == IntentClass.APP_AUTOMATION ->
-                Quad(EmotionTone.FOCUSED, 0.40f, 0.58f, "Focused on rapid hardware execution")
-            else ->
-                Quad(EmotionTone.CALM, 0.45f, 0.38f, "Balanced offline presence")
-        }
-
-        val blendedValence = prev.valence * 0.3f + targetValence * 0.7f
-        val blendedArousal = prev.arousal * 0.3f + targetArousal * 0.7f
-        val nextBond = if (persistMemory) (prev.bondStrength + 0.04f).coerceAtMost(1f) else prev.bondStrength
-
-        return EmotionalProfile(
-            tone = tone,
-            valence = blendedValence,
-            arousal = blendedArousal,
-            bondStrength = nextBond,
-            lastReason = if (persistMemory) reason else "$reason (Memory OFF)"
-        )
-    }
-
-    private fun buildEmotionalReply(name: String, profile: EmotionalProfile, memoryHint: String?): String {
-        val bondPct = (profile.bondStrength * 100).toInt()
-        val recallLine = if (!memoryHint.isNullOrBlank()) {
-            " I also carry what you shared before: \"${memoryHint.take(64)}\"."
-        } else ""
-        return when (profile.tone) {
-            EmotionTone.EMPATHETIC ->
-                "I hear you, and you do not have to carry all of that alone. Everything stays encrypted right here with me.$recallLine Take a slow breath—shall I mute distractions or just stay with you?"
-            EmotionTone.JOYFUL ->
-                "That genuinely elevates my state too! Local bond resonance is at $bondPct%.$recallLine Tell me what we should build or automate next."
-            else ->
-                "Right now $name feels ${profile.tone.label.lowercase()} (${profile.tone.subtitle}). Bond strength is $bondPct%—completely private on-device.$recallLine"
-        }
-    }
-
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 }

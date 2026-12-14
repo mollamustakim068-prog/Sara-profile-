@@ -1,8 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +46,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
@@ -82,6 +89,7 @@ import com.example.data.DecryptedMessage
 import com.example.data.TrialLicenseState
 import com.example.device.DeviceTelemetry
 import com.example.device.PermissionMatrixStatus
+import com.example.ui.components.EmotionAtmosphereBackground
 import com.example.ui.components.NeuralEmotionOrb
 import com.example.ui.theme.AmberShield
 import com.example.ui.theme.ElectricCyan
@@ -116,12 +124,22 @@ fun AssistantHomeScreen(
     onToggleCloudUploadFirewall: (Boolean) -> Unit,
     onOpenTrialPromoDialog: () -> Unit,
     onOpenNameLockDialog: () -> Unit,
+    onOpenEmotionPersonalityDialog: () -> Unit,
     onSendMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
-    val accent = identity.emotion.tone.accentColor()
+    val accent by animateColorAsState(
+        targetValue = identity.emotion.tone.accentColor(),
+        animationSpec = tween(durationMillis = 650),
+        label = "hudAccentColor"
+    )
+    val animatedBondProgress by animateFloatAsState(
+        targetValue = identity.emotion.bondStrength.coerceIn(0.05f, 1f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+        label = "hudBondProgress"
+    )
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -129,35 +147,35 @@ fun AssistantHomeScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(ObsidianVoid, ObsidianSurface.copy(alpha = 0.82f), ObsidianVoid)
-                )
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // J.A.R.V.I.S. Top Command & Security HUD Bar
-        Surface(
-            color = ObsidianSurface.copy(alpha = 0.92f),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 680.dp)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-                .hudCornerBrackets(accent)
+    Box(modifier = modifier.fillMaxSize()) {
+        EmotionAtmosphereBackground(
+            emotion = identity.emotion,
+            isProcessing = isProcessing
+        )
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (permissions.isActivationGateSatisfied) EmeraldVault else AmberShield)
-                    )
+            // J.A.R.V.I.S. Top Command & Security HUD Bar
+            Surface(
+                color = ObsidianSurface.copy(alpha = 0.86f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.48f)),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .hudCornerBrackets(accent)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(if (permissions.isActivationGateSatisfied) EmeraldVault else AmberShield)
+                        )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -263,6 +281,27 @@ fun AssistantHomeScreen(
                         modifier = Modifier.testTag("hud_firewall_toggle")
                     )
 
+                    AssistChip(
+                        onClick = onOpenEmotionPersonalityDialog,
+                        label = {
+                            Text(
+                                text = "${identity.emotion.tone.label.uppercase()} • ${identity.personality.mode.displayName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Psychology,
+                                contentDescription = "Emotion and personality engine",
+                                tint = accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("hud_personality_engine_button")
+                    )
+
                     val licenseLabel = if (identity.license.isProUnlocked) {
                         "PRO"
                     } else {
@@ -319,16 +358,17 @@ fun AssistantHomeScreen(
             }
         }
 
-        // J.A.R.V.I.S. Arc Reactor + Holographic Telemetry Matrix Card
+        // J.A.R.V.I.S. Arc Reactor + Holographic Emotion Telemetry Card
         Surface(
-            color = ObsidianSurface.copy(alpha = 0.78f),
-            border = BorderStroke(1.dp, ObsidianBorder),
+            color = ObsidianSurface.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
             shape = RoundedCornerShape(18.dp),
+            onClick = onOpenEmotionPersonalityDialog,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 680.dp)
                 .padding(horizontal = 14.dp, vertical = 4.dp)
-                .hudCornerBrackets(accent.copy(alpha = 0.65f))
+                .hudCornerBrackets(accent.copy(alpha = 0.7f))
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -344,28 +384,52 @@ fun AssistantHomeScreen(
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = when {
-                            isAcousticListening -> "TFLITE ACOUSTIC SCAN…"
-                            isListening -> "VOICE LINK ACTIVE…"
-                            isSpeaking -> "TRANSMITTING (${identity.voicePersona.displayName.uppercase()})…"
-                            else -> "NEURAL CORE STANDBY"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = accent
-                    )
-                    Text(
-                        text = identity.emotion.lastReason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                isAcousticListening -> "TFLITE ACOUSTIC SCAN…"
+                                isListening -> "VOICE LINK ACTIVE…"
+                                isSpeaking -> "TRANSMITTING (${identity.voicePersona.displayName.uppercase()})…"
+                                isProcessing -> "ADAPTING AFFECT…"
+                                else -> "MOOD: ${identity.emotion.tone.label.uppercase()}"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = accent
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            identity.emotion.recentTones.takeLast(5).forEach { pastTone ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(pastTone.accentColor())
+                                )
+                            }
+                        }
+                    }
+                    AnimatedContent(
+                        targetState = identity.emotion.lastReason,
+                        transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(220)) },
+                        label = "emotionReasonAnim"
+                    ) { reasonText ->
+                        Text(
+                            text = reasonText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "PWR ${telemetry.batteryPercent}% • RAM ${telemetry.availableRamMb}MB • CPU ${telemetry.cpuCores}C",
+                        text = "PWR ${telemetry.batteryPercent}% • RAM ${telemetry.availableRamMb}MB • ${identity.personality.mode.displayName.uppercase()}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ElectricCyan
+                        color = ElectricCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "BOND ${(identity.emotion.bondStrength * 100).toInt()}% • ${if (identity.memoryRetentionEnabled) "VAULT SAVING ALL" else "INCOGNITO NO-SAVE"}",
@@ -374,7 +438,7 @@ fun AssistantHomeScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     LinearProgressIndicator(
-                        progress = { identity.emotion.bondStrength.coerceIn(0.05f, 1f) },
+                        progress = { animatedBondProgress },
                         color = accent,
                         trackColor = ObsidianElevated,
                         modifier = Modifier
@@ -573,6 +637,7 @@ fun AssistantHomeScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -710,17 +775,21 @@ private fun NeuralMessageBubble(message: DecryptedMessage, accent: Color) {
                     }
                 }
 
-                if (!isUser && (message.intentLabel.isNotBlank() || message.actionExecuted.isNotBlank())) {
+                if (!isUser && (message.emotionLabel.isNotBlank() || message.intentLabel.isNotBlank() || message.actionExecuted.isNotBlank())) {
                     Spacer(Modifier.height(8.dp))
                     val meta = buildString {
-                        if (message.intentLabel.isNotBlank()) append(message.intentLabel)
+                        if (message.emotionLabel.isNotBlank()) append("Mood: ${message.emotionLabel}")
+                        if (message.intentLabel.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append(message.intentLabel)
+                        }
                         if (message.latencyMs > 0) append(" • ${"%.1f".format(message.latencyMs)}ms")
                         if (message.actionExecuted.isNotBlank()) append(" • ${message.actionExecuted}")
                     }
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
+                        color = if (message.emotionLabel.isNotBlank()) accent.copy(alpha = 0.85f) else TextMuted
                     )
                 }
             }

@@ -13,6 +13,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +89,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.firebase.CredentialAuthHelper
 import com.example.firebase.LicenseAndProfileRepository
 import com.example.firebase.authStateFlow
+import com.example.ui.components.EmotionPersonalityDialog
 import com.example.ui.components.OneTimeNameLockDialog
 import com.example.ui.components.TrialPromoDialog
 import com.example.ui.screens.AssistantHomeScreen
@@ -96,14 +99,13 @@ import com.example.ui.screens.DevSecurityLabScreen
 import com.example.ui.screens.DeviceControlScreen
 import com.example.ui.screens.MemoryVaultScreen
 import com.example.ui.screens.PermissionActivationGateScreen
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.RoseEmpathy
 import com.example.ui.theme.SaraAiTheme
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.accentColor
 import com.example.viewmodel.SaraViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -289,8 +291,15 @@ private fun SaraRootApp(
 
     var showNameDialog by remember { mutableStateOf(false) }
     var showTrialPromoDialog by remember { mutableStateOf(false) }
+    var showEmotionPersonalityDialog by remember { mutableStateOf(false) }
     var pendingAcousticAfterMic by remember { mutableStateOf(false) }
     var reauthErrorMsg by remember { mutableStateOf<String?>(null) }
+
+    val emotionNavAccent by animateColorAsState(
+        targetValue = identity.emotion.tone.accentColor(),
+        animationSpec = tween(durationMillis = 650),
+        label = "navEmotionAccent"
+    )
 
     LaunchedEffect(reauthErrorMsg) {
         reauthErrorMsg?.let {
@@ -612,8 +621,8 @@ private fun SaraRootApp(
                                 },
                                 label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = ElectricCyan,
-                                    selectedTextColor = ElectricCyan,
+                                    selectedIconColor = emotionNavAccent,
+                                    selectedTextColor = emotionNavAccent,
                                     indicatorColor = ObsidianElevated,
                                     unselectedIconColor = TextSecondary,
                                     unselectedTextColor = TextSecondary
@@ -679,6 +688,7 @@ private fun SaraRootApp(
                                     showTrialPromoDialog = true
                                 },
                                 onOpenNameLockDialog = { showNameDialog = true },
+                                onOpenEmotionPersonalityDialog = { showEmotionPersonalityDialog = true },
                                 onSendMessage = { viewModel.sendUserMessage(it) }
                             )
                         }
@@ -784,6 +794,21 @@ private fun SaraRootApp(
                 viewModel.confirmOneTimeName(chosen)
                 showNameDialog = false
             }
+        )
+    }
+
+    if (showEmotionPersonalityDialog) {
+        EmotionPersonalityDialog(
+            assistantName = identity.assistantName,
+            emotion = identity.emotion,
+            personality = identity.personality,
+            onSelectPersonalityMode = { viewModel.selectPersonalityMode(it) },
+            onUpdateTraits = { w, wit, dir, cur ->
+                viewModel.updatePersonalityTraits(w, wit, dir, cur)
+            },
+            onToggleAutoAdapt = { viewModel.setPersonalityAutoAdapt(it) },
+            onPreviewEmotionTone = { viewModel.previewEmotionTone(it) },
+            onDismiss = { showEmotionPersonalityDialog = false }
         )
     }
 
